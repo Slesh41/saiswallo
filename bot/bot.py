@@ -35,7 +35,8 @@ log = logging.getLogger("saiswallo")
 
 BOT_TOKEN = os.getenv("BOT_TOKEN", "").strip()
 APP_URL = os.getenv("APP_URL", "https://slesh41.github.io/saiswallo/").strip()
-BASE_URL = (os.getenv("RENDER_EXTERNAL_URL") or os.getenv("BASE_URL") or "").rstrip("/")
+DEFAULT_BASE = "https://saiswallo-bot.onrender.com"
+BASE_URL = (os.getenv("RENDER_EXTERNAL_URL") or os.getenv("BASE_URL") or DEFAULT_BASE).rstrip("/")
 USE_WEBHOOK = os.getenv("USE_WEBHOOK", "1") != "0"
 PORT = int(os.getenv("PORT", "8080"))
 
@@ -81,15 +82,22 @@ async def cmd_help(message: Message) -> None:
 
 
 async def on_startup(bot: Bot) -> None:
-    await bot.set_chat_menu_button(
-        menu_button=MenuButtonWebApp(text="Трекер", web_app=WebAppInfo(url=APP_URL))
-    )
-    if BASE_URL:
-        url = f"{BASE_URL}{WEBHOOK_PATH}"
+    log.info("startup: BASE_URL=%s, APP_URL=%s", BASE_URL, APP_URL)
+    try:
+        await bot.set_chat_menu_button(
+            menu_button=MenuButtonWebApp(text="Трекер", web_app=WebAppInfo(url=APP_URL))
+        )
+        log.info("меню-кнопка установлена")
+    except Exception as e:
+        log.exception("не удалось поставить меню-кнопку: %s", e)
+
+    url = f"{BASE_URL}{WEBHOOK_PATH}"
+    try:
         await bot.set_webhook(url, secret_token=WEBHOOK_SECRET, drop_pending_updates=True)
-        log.info("webhook: %s", url)
-    else:
-        log.warning("BASE_URL не задан — вебхук не установлен")
+        info = await bot.get_webhook_info()
+        log.info("webhook: %s | telegram говорит: %s", url, info.url or "ПУСТО")
+    except Exception as e:
+        log.exception("не удалось установить вебхук: %s", e)
 
 
 async def on_shutdown(bot: Bot) -> None:
@@ -106,8 +114,6 @@ def build_bot() -> Bot:
 
 def create_app(bot: Bot | None = None) -> web.Application:
     bot = bot or build_bot()
-    dp.startup.register(on_startup)
-    dp.shutdown.register(on_shutdown)
 
     app = web.Application()
     SimpleRequestHandler(dispatcher=dp, bot=bot, secret_token=WEBHOOK_SECRET).register(
@@ -117,7 +123,14 @@ def create_app(bot: Bot | None = None) -> web.Application:
     async def health(_request: web.Request) -> web.Response:
         return web.Response(text="SaiSwallo bot is running")
 
+    async def boot(_app: web.Application) -> None:
+        try:
+            await on_startup(bot)
+        except Exception as e:
+            log.exception("ошибка на старте: %s", e)
+
     app.router.add_get("/", health)
+    app.on_startup.append(boot)
     setup_application(app, dp, bot=bot)
     return app
 
