@@ -86,7 +86,7 @@ async def on_startup(bot: Bot) -> None:
     )
     if BASE_URL:
         url = f"{BASE_URL}{WEBHOOK_PATH}"
-        await bot.set_webhook(url, drop_pending_updates=True)
+        await bot.set_webhook(url, secret_token=WEBHOOK_SECRET, drop_pending_updates=True)
         log.info("webhook: %s", url)
     else:
         log.warning("BASE_URL не задан — вебхук не установлен")
