@@ -1,0 +1,16 @@
+services:
+  - type: web
+    name: saiswallo-bot
+    runtime: python
+    plan: free
+    rootDir: bot
+    buildCommand: pip install -r requirements.txt
+    startCommand: python bot.py
+    healthCheckPath: /
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.5"
+      - key: APP_URL
+        value: https://slesh41.github.io/saiswallo/
+      - key: BOT_TOKEN
+        sync: false
