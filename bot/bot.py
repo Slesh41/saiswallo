@@ -129,7 +129,24 @@ def create_app(bot: Bot | None = None) -> web.Application:
         except Exception as e:
             log.exception("ошибка на старте: %s", e)
 
+    async def status(_request: web.Request) -> web.Response:
+        data = {
+            "base_url": BASE_URL,
+            "app_url": APP_URL,
+            "token_present": bool(BOT_TOKEN),
+            "webhook_path": WEBHOOK_PATH,
+        }
+        try:
+            info = await bot.get_webhook_info()
+            data["webhook_url"] = info.url
+            data["pending_updates"] = info.pending_update_count
+            data["last_error"] = info.last_error_message
+        except Exception as e:
+            data["webhook_error"] = str(e)[:300]
+        return web.json_response(data)
+
     app.router.add_get("/", health)
+    app.router.add_get("/status", status)
     app.on_startup.append(boot)
     setup_application(app, dp, bot=bot)
     return app
