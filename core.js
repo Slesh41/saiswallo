@@ -3,7 +3,54 @@
 
   const DAY_START_HOUR = 4;
   const WD = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
-  const PALETTE = ['#ff4d9d', '#a855f7', '#22d3a6', '#3b9bff', '#ff8a3d', '#ffd93d', '#f43f5e', '#06b6d4'];
+  const PALETTE_NAMED = [
+    ['Зефирный', '#f3ebe6'],
+    ['Молочный', '#f7f3ea'],
+    ['Слоновая кость', '#f0e9d8'],
+    ['Папирус', '#e8dcc4'],
+    ['Латте', '#dcc6a8'],
+    ['Светло-бежевый', '#eadfcb'],
+    ['Бежевый', '#d9c7aa'],
+    ['Серо-бежевый', '#c9bca9'],
+    ['Темно-бежевый', '#b8a794'],
+    ['Светло-серый', '#d8d8d8'],
+    ['Стальной', '#aeb7be'],
+    ['Серебряный', '#c4c4c4'],
+    ['Естественный серый', '#b9b9b4'],
+    ['Средне-серый', '#9c9c9c'],
+    ['Мышиный', '#949494'],
+    ['Оливково-серый', '#a9ab94'],
+    ['Серо-коричневый', '#a2958a'],
+    ['Тауп', '#a08f7c'],
+    ['Зеленовато-серый', '#9aa79f'],
+    ['Морской серый', '#8f9d9f'],
+    ['Серо-еловый', '#93a08f'],
+    ['Шифер', '#89909a'],
+    ['Свинцовый', '#8b9095'],
+    ['Серо-лиловый', '#9a94a6'],
+    ['Пурпурно-серый', '#a193a1'],
+    ['Пыльная роза', '#c69ba0'],
+    ['Бордовый', '#a95f68'],
+    ['Винный', '#9d5b66'],
+    ['Марсала', '#935662'],
+    ['Вишнёвый', '#8a4b56'],
+    ['Небесный', '#a9c2d6'],
+    ['Голубой', '#8fb4cf'],
+    ['Пыльно-голубой', '#93a6bb'],
+    ['Серо-голубой', '#8d9cab'],
+    ['Деним', '#7f94ab'],
+    ['Берлинская лазурь', '#6f8499'],
+  ];
+  const PALETTE = PALETTE_NAMED.map((p) => p[1]);
+
+  function isDark(hex) {
+    const h = String(hex || '').replace('#', '');
+    if (h.length !== 6) return false;
+    const r = parseInt(h.slice(0, 2), 16);
+    const g = parseInt(h.slice(2, 4), 16);
+    const b = parseInt(h.slice(4, 6), 16);
+    return (r * 299 + g * 587 + b * 114) / 1000 < 42;
+  }
   const CATEGORIES = ['Здоровье', 'Спорт', 'Развитие', 'Работа', 'Дом'];
 
   const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
@@ -86,7 +133,8 @@
   }
 
   function targetOf(h) {
-    return h.type === 'count' ? Math.max(1, Math.floor(h.target || 1)) : 1;
+    if (h.type === 'check' || h.type === 'quit') return 1;
+    return Math.max(1, Math.floor(h.target || 1));
   }
 
   function isSkipped(h, key) {
@@ -466,10 +514,55 @@
     return out.sort((a, b) => b.percent - a.percent);
   }
 
+  function slipCount(slips, h, key) {
+    const store = slips && slips[h.id];
+    return (store && store[key]) || 0;
+  }
+
+  function slipTotal(slips, h, fromKey, toKey) {
+    const store = (slips && slips[h.id]) || {};
+    return Object.keys(store).reduce((acc, k) => (k >= fromKey && k <= toKey ? acc + store[k] : acc), 0);
+  }
+
+  // серия «избавления»: один срыв не рвёт, два подряд — сбрасывают
+  function quitStreak(h, slips, todayKey) {
+    const tk = todayKey || keyOf(new Date());
+    const start = h.createdAt || addDays(tk, -365);
+    let key = tk;
+    let streak = 0;
+    let run = 0;
+    while (key >= start) {
+      if (isDue(h, key)) {
+        if (slipCount(slips, h, key) > 0) {
+          run += 1;
+          if (run >= 2) return 0;
+        } else {
+          run = 0;
+        }
+        streak += 1;
+      }
+      key = addDays(key, -1);
+    }
+    return streak;
+  }
+
+  function cleanDaysOf(h, slips, y, m, todayKey) {
+    const tk = todayKey || keyOf(new Date());
+    const monthStart = fmtKey(y, m, 1);
+    const start = h.createdAt && h.createdAt > monthStart ? h.createdAt : monthStart;
+    return monthKeys(y, m).filter((k) => k >= start && k <= tk && isDue(h, k) && slipCount(slips, h, k) === 0).length;
+  }
+
   const Core = {
     DAY_START_HOUR,
     WD,
     PALETTE,
+    PALETTE_NAMED,
+    slipCount,
+    slipTotal,
+    quitStreak,
+    cleanDaysOf,
+    isDark,
     CATEGORIES,
     colorFor,
     heatmapWeeks,
