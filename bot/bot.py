@@ -14,8 +14,12 @@
 
 import asyncio
 import hashlib
+import hmac
+import json
 import logging
 import os
+import time
+import urllib.parse
 
 from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
@@ -105,6 +109,92 @@ async def on_shutdown(bot: Bot) -> None:
         await bot.delete_webhook()
 
 
+# ---------------------------- напоминания ----------------------------
+
+PLANS: dict[int, dict] = {}
+PLANS_PATH = os.getenv("PLANS_PATH", os.path.join(os.path.dirname(os.path.abspath(__file__)), "plans.json"))
+REMIND_WINDOW_MIN = 5
+
+
+def load_plans() -> None:
+    try:
+        with open(PLANS_PATH, encoding="utf-8") as f:
+            data = json.load(f)
+        for k, v in data.items():
+            PLANS[int(k)] = v
+        log.info("расписаний загружено: %s", len(PLANS))
+    except FileNotFoundError:
+        pass
+    except Exception as e:
+        log.warning("не смог прочитать расписания: %s", e)
+
+
+def save_plans() -> None:
+    try:
+        with open(PLANS_PATH, "w", encoding="utf-8") as f:
+            json.dump({str(k): v for k, v in PLANS.items()}, f, ensure_ascii=False)
+    except Exception as e:
+        log.warning("не смог сохранить расписания: %s", e)
+
+
+def verify_init_data(init_data: str) -> int | None:
+    """Проверка подписи Telegram WebApp. Возвращает user_id или None."""
+    try:
+        pairs = dict(urllib.parse.parse_qsl(init_data or "", strict_parsing=True))
+        received = pairs.pop("hash", None)
+        if not received:
+            return None
+        check_string = "\n".join(f"{k}={v}" for k, v in sorted(pairs.items()))
+        secret = hmac.new(b"WebAppData", BOT_TOKEN.encode(), hashlib.sha256).digest()
+        calc = hmac.new(secret, check_string.encode(), hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(calc, received):
+            return None
+        user = json.loads(pairs.get("user", "{}"))
+        uid = int(user.get("id") or 0)
+        return uid or None
+    except Exception:
+        return None
+
+
+async def reminder_loop(bot: Bot) -> None:
+    """Раз в 30 секунд смотрит, чьё время подошло."""
+    while True:
+        try:
+            for uid, rec in list(PLANS.items()):
+                offset = int(rec.get("offset", 180))
+                local = time.gmtime(time.time() + offset * 60)
+                now_min = local.tm_hour * 60 + local.tm_minute
+                day = time.strftime("%Y-%m-%d", local)
+                sent = rec.setdefault("sent", {})
+                done = sent.setdefault(day, [])
+                for i, block in enumerate(rec.get("blocks", [])):
+                    if i in done:
+                        continue
+                    start = int(block.get("start", -1))
+                    if start < 0 or now_min < start or now_min - start > REMIND_WINDOW_MIN:
+                        continue
+                    text = f"⏰ {block.get('title', 'Пора привычку')} — {start // 60:02d}:{start % 60:02d}"
+                    try:
+                        await bot.send_message(
+                            uid,
+                            text,
+                            reply_markup=InlineKeyboardMarkup(
+                                inline_keyboard=[[InlineKeyboardButton(text="Открыть трекер", web_app=WebAppInfo(url=APP_URL))]]
+                            ),
+                        )
+                        done.append(i)
+                        log.info("напоминание отправлено %s: %s", uid, text)
+                    except Exception as e:
+                        log.warning("не смог отправить напоминание %s: %s", uid, e)
+                # чистим старые дни
+                for old_day in [d for d in sent if d != day][:7]:
+                    sent.pop(old_day, None)
+            save_plans()
+        except Exception as e:
+            log.exception("сбой цикла напоминаний: %s", e)
+        await asyncio.sleep(30)
+
+
 def build_bot() -> Bot:
     return Bot(
         token=BOT_TOKEN,
@@ -128,6 +218,9 @@ def create_app(bot: Bot | None = None) -> web.Application:
             await on_startup(bot)
         except Exception as e:
             log.exception("ошибка на старте: %s", e)
+        load_plans()
+        asyncio.create_task(reminder_loop(bot))
+        log.info("цикл напоминаний запущен")
 
     async def status(_request: web.Request) -> web.Response:
         data = {
@@ -145,8 +238,59 @@ def create_app(bot: Bot | None = None) -> web.Application:
             data["webhook_error"] = str(e)[:300]
         return web.json_response(data)
 
+    async def cors(request: web.Request, response: web.Response) -> web.Response:
+        response.headers["Access-Control-Allow-Origin"] = "*"
+        response.headers["Access-Control-Allow-Headers"] = "Content-Type"
+        response.headers["Access-Control-Allow-Methods"] = "POST, GET, OPTIONS"
+        return response
+
+    async def api_plan_options(_request: web.Request) -> web.Response:
+        return web.Response(headers={
+            "Access-Control-Allow-Origin": "*",
+            "Access-Control-Allow-Headers": "Content-Type",
+            "Access-Control-Allow-Methods": "POST, GET, OPTIONS",
+        })
+
+    async def api_plan(request: web.Request) -> web.Response:
+        try:
+            data = await request.json()
+        except Exception:
+            return web.json_response({"ok": False, "error": "bad json"}, status=400)
+        uid = verify_init_data(str(data.get("initData", "")))
+        if not uid:
+            return web.json_response({"ok": False, "error": "bad auth"}, status=403)
+        blocks = []
+        for b in data.get("blocks", [])[:64]:
+            try:
+                blocks.append({
+                    "start": max(0, min(1439, int(b.get("start", 0)))),
+                    "title": str(b.get("title", "Привычка"))[:60],
+                })
+            except Exception:
+                continue
+        prev = PLANS.get(uid, {})
+        PLANS[uid] = {
+            "blocks": blocks,
+            "offset": int(data.get("offset", prev.get("offset", 180))),
+            "sent": prev.get("sent", {}),
+        }
+        save_plans()
+        log.info("расписание %s: %s блоков", uid, len(blocks))
+        return web.json_response({"ok": True, "count": len(blocks)}, headers={"Access-Control-Allow-Origin": "*"})
+
+    async def api_plan_status(_request: web.Request) -> web.Response:
+        return web.json_response({
+            "users": len(PLANS),
+            "blocks": sum(len(v.get("blocks", [])) for v in PLANS.values()),
+            "reminders": sum(len(v.get("blocks", [])) for v in PLANS.values()),
+        })
+
     app.router.add_get("/", health)
     app.router.add_get("/status", status)
+    app.router.add_post("/api/plan", api_plan)
+    app.router.add_route("OPTIONS", "/api/plan", api_plan_options)
+    app.router.add_get("/api/plan", api_plan_status)
+    app.on_response_prepare.append(cors)
     app.on_startup.append(boot)
     setup_application(app, dp, bot=bot)
     return app
