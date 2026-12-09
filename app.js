@@ -1018,7 +1018,11 @@
         <button type="button" data-reminders="1" class="${remindersOn ? 'active' : ''}">Включены</button>
         <button type="button" data-reminders="0" class="${remindersOn ? '' : 'active'}">Выключены</button>
       </div>
-      <p class="note">Бот пришлёт сообщение в то время, что стоит в плане. Работает, только если открывал приложение из бота.</p>
+      <p class="note">Бот пришлёт сообщение в то время, что стоит в плане.</p>
+      <p class="note" id="push-status">Состояние: ${esc((state.ui && state.ui.pushStatus) || 'ещё не отправляли')}</p>
+      <div class="sheet-actions" style="margin-top:0">
+        <button class="btn" type="button" data-push-now>Отправить план сейчас</button>
+      </div>
     </section>
 
     <section class="card">
@@ -1033,20 +1037,28 @@
     </section>`;
   }
 
-  const BOT_API = 'https://saiswallo-bot.onrender.com/api/plan';
+  const BOT_API = (typeof window !== 'undefined' && window.SAISWALLO_API) || 'https://saiswallo-bot.onrender.com/api/plan';
+
+  function setPushStatus(text) {
+    state.ui = state.ui || {};
+    state.ui.pushStatus = text;
+    try { save(); } catch (e) { /* нет места */ }
+    if (tab === 'settings') render();
+  }
 
   function pushPlan() {
     try {
-      if (!tg || !tg.initData) return;
-      if (state.ui && state.ui.reminders === false) {
-        fetch(BOT_API, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ initData: tg.initData, offset: -new Date().getTimezoneOffset(), blocks: [] }),
-        }).catch(() => {});
+      if (!tg) {
+        setPushStatus('Нет Telegram SDK — открой приложение из бота');
         return;
       }
-      const blocks = planBlocks().map((b) => ({ start: b.start, title: b.title }));
+      if (!tg.initData) {
+        setPushStatus('Нет авторизации Telegram — открой приложение кнопкой в боте');
+        return;
+      }
+      const off = state.ui && state.ui.reminders === false;
+      const blocks = off ? [] : planBlocks().map((b) => ({ start: b.start, title: b.title }));
+      setPushStatus('Отправляю…');
       fetch(BOT_API, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -1055,8 +1067,16 @@
           offset: -new Date().getTimezoneOffset(),
           blocks,
         }),
-      }).catch(() => {});
-    } catch (e) { /* вне Telegram */ }
+      })
+        .then((r) => r.json().then((d) => ({ ok: r.ok, d })))
+        .then((res) => {
+          if (res.ok && res.d.ok) setPushStatus(`Отправлено блоков: ${res.d.count}`);
+          else setPushStatus(`Сервер отказал: ${res.d && res.d.error ? res.d.error : 'неизвестно'}`);
+        })
+        .catch((err) => setPushStatus(`Ошибка связи: ${err && err.message ? err.message : err}`));
+    } catch (e) {
+      setPushStatus('Сбой отправки: ' + (e && e.message ? e.message : e));
+    }
   }
 
   function applyTheme() {
@@ -1799,6 +1819,12 @@
         return;
       }
       completeBlock(pb.dataset.block);
+      return;
+    }
+
+    const pushNow = e.target.closest('[data-push-now]');
+    if (pushNow) {
+      pushPlan();
       return;
     }
 
