@@ -113,7 +113,9 @@ async def on_shutdown(bot: Bot) -> None:
 
 PLANS: dict[int, dict] = {}
 PLANS_PATH = os.getenv("PLANS_PATH", os.path.join(os.path.dirname(os.path.abspath(__file__)), "plans.json"))
-REMIND_WINDOW_MIN = 5
+REMIND_WINDOW_MIN = 90
+LAST_TICK = 0.0
+REMINDER_TASK = None
 
 
 def load_plans() -> None:
@@ -157,9 +159,11 @@ def verify_init_data(init_data: str) -> int | None:
 
 
 async def reminder_loop(bot: Bot) -> None:
-    """Раз в 30 секунд смотрит, чьё время подошло."""
+    """Раз в 30 секунд смотрит, чьё время подошло, и догоняет пропущенное."""
+    global LAST_TICK
     while True:
         try:
+            LAST_TICK = time.time()
             for uid, rec in list(PLANS.items()):
                 offset = int(rec.get("offset", 180))
                 local = time.gmtime(time.time() + offset * 60)
@@ -183,8 +187,10 @@ async def reminder_loop(bot: Bot) -> None:
                             ),
                         )
                         done.append(i)
+                        rec["last_error"] = None
                         log.info("напоминание отправлено %s: %s", uid, text)
                     except Exception as e:
+                        rec["last_error"] = str(e)[:180]
                         log.warning("не смог отправить напоминание %s: %s", uid, e)
                 # чистим старые дни
                 for old_day in [d for d in sent if d != day][:7]:
@@ -219,7 +225,8 @@ def create_app(bot: Bot | None = None) -> web.Application:
         except Exception as e:
             log.exception("ошибка на старте: %s", e)
         load_plans()
-        asyncio.create_task(reminder_loop(bot))
+        global REMINDER_TASK
+        REMINDER_TASK = asyncio.create_task(reminder_loop(bot))
         log.info("цикл напоминаний запущен")
 
     async def status(_request: web.Request) -> web.Response:
@@ -279,11 +286,26 @@ def create_app(bot: Bot | None = None) -> web.Application:
         return web.json_response({"ok": True, "count": len(blocks)}, headers={"Access-Control-Allow-Origin": "*"})
 
     async def api_plan_status(_request: web.Request) -> web.Response:
+        now = time.time()
+        details = []
+        for uid, rec in PLANS.items():
+            offset = int(rec.get("offset", 180))
+            local = time.gmtime(now + offset * 60)
+            day = time.strftime("%Y-%m-%d", local)
+            details.append({
+                "times": [f"{b['start'] // 60:02d}:{b['start'] % 60:02d}" for b in rec.get("blocks", [])],
+                "offset_min": offset,
+                "sent_today": len(rec.get("sent", {}).get(day, [])),
+                "last_error": rec.get("last_error"),
+            })
         return web.json_response({
             "users": len(PLANS),
             "blocks": sum(len(v.get("blocks", [])) for v in PLANS.values()),
             "reminders": sum(len(v.get("blocks", [])) for v in PLANS.values()),
-        })
+            "loop_alive_sec_ago": round(now - LAST_TICK) if LAST_TICK else None,
+            "server_utc": time.strftime("%H:%M:%S", time.gmtime(now)),
+            "details": details,
+        }, headers={"Access-Control-Allow-Origin": "*"})
 
     app.router.add_get("/", health)
     app.router.add_get("/status", status)
