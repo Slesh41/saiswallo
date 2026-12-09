@@ -840,6 +840,53 @@
     ${blocks.length ? '' : `<p class="empty-hint" style="margin-top:12px">Пусто. Нажми «+», выбери привычку и поставь её на нужное время.</p>`}`;
   }
 
+  function buildWheel(el, value, max, onChange) {
+    const itemH = 36;
+    el.innerHTML = Array.from({ length: max + 1 }, (_, i) => `<div class="wheel-item" data-v="${i}">${String(i).padStart(2, '0')}</div>`).join('');
+    let cur = value;
+    let debounce = null;
+
+    const paint = () => {
+      $$('.wheel-item', el).forEach((n) => n.classList.toggle('active', Number(n.dataset.v) === cur));
+      el.dataset.value = String(cur);
+    };
+
+    const scrollTo = (v, smooth) => {
+      const top = v * itemH;
+      try {
+        if (el.scrollTo) el.scrollTo({ top, behavior: smooth ? 'smooth' : 'auto' });
+        else el.scrollTop = top;
+      } catch (e) {
+        el.scrollTop = top;
+      }
+    };
+
+    el.addEventListener('scroll', () => {
+      if (debounce) clearTimeout(debounce);
+      debounce = setTimeout(() => {
+        const v = Math.max(0, Math.min(max, Math.round(el.scrollTop / itemH)));
+        if (v !== cur) {
+          cur = v;
+          onChange(v);
+        }
+        paint();
+        scrollTo(v, false);
+      }, 90);
+    });
+
+    el.addEventListener('click', (e) => {
+      const item = e.target.closest('.wheel-item');
+      if (!item) return;
+      cur = Number(item.dataset.v);
+      onChange(cur);
+      paint();
+      scrollTo(cur, true);
+    });
+
+    paint();
+    scrollTo(value, false);
+  }
+
   function openPlanForm(block) {
     const habits = activeHabits();
     if (!habits.length) {
@@ -858,8 +905,6 @@
         start: new Date().getHours() * 60 + new Date().getMinutes(),
       };
 
-    const hoursList = Array.from({ length: 24 }, (_, i) => String(i).padStart(2, '0'));
-    const minsList = Array.from({ length: 60 }, (_, i) => String(i).padStart(2, '0'));
 
     openSheet(`<div class="sheet-grip"></div>
       <button class="sheet-close" type="button" data-close>×</button>
@@ -879,10 +924,12 @@
       </div>
 
       <div class="field">
-        <span class="label">Начало: часы и минуты</span>
-        <div class="stepper">
-          <select class="input" id="p-hour" style="flex:1">${hoursList.map((v) => `<option value="${v}" ${Number(v) === Math.floor(f.start / 60) ? 'selected' : ''}>${v}</option>`).join('')}</select>
-          <select class="input" id="p-min" style="flex:1">${minsList.map((v) => `<option value="${v}" ${Number(v) === (f.start % 60) ? 'selected' : ''}>${v}</option>`).join('')}</select>
+        <span class="label">Начало</span>
+        <div class="wheels">
+          <div class="wheel" id="p-hour" style="--rows:24"></div>
+          <span class="wheel-sep">:</span>
+          <div class="wheel" id="p-min" style="--rows:60"></div>
+          <div class="wheel-band" aria-hidden="true"></div>
         </div>
       </div>
 
@@ -894,9 +941,15 @@
         <button class="btn" type="button" data-close>Отмена</button>
       </div>`);
 
+    let pickHour = Math.floor(f.start / 60);
+    let pickMin = f.start % 60;
+
     const syncPlan = () => {
       $$('#p-habits .cat').forEach((b) => b.classList.toggle('active', b.dataset.ph === f.habitId));
     };
+
+    buildWheel($('#p-hour'), pickHour, 23, (v) => { pickHour = v; });
+    buildWheel($('#p-min'), pickMin, 59, (v) => { pickMin = v; });
 
     syncPlan();
 
@@ -914,7 +967,7 @@
 
     $('#p-save').addEventListener('click', () => {
       const title = ($('#p-title').value || '').trim() || 'Без названия';
-      const start = Number($('#p-hour').value) * 60 + Number($('#p-min').value);
+      const start = pickHour * 60 + pickMin;
       const candidate = { id: f.id, habitId: f.habitId, title, start };
       if (block) {
         Object.assign(block, candidate);
