@@ -855,11 +855,11 @@
         id: C.uid(),
         habitId: habits[0].id,
         title: habits[0].name,
-        start: Math.min(22 * 60, Math.round((new Date().getHours() * 60 + new Date().getMinutes()) / 15) * 15),
+        start: new Date().getHours() * 60 + new Date().getMinutes(),
       };
 
     const hoursList = Array.from({ length: 24 }, (_, i) => String(i).padStart(2, '0'));
-    const minsList = ['00', '15', '30', '45'];
+    const minsList = Array.from({ length: 60 }, (_, i) => String(i).padStart(2, '0'));
 
     openSheet(`<div class="sheet-grip"></div>
       <button class="sheet-close" type="button" data-close>×</button>
@@ -879,10 +879,10 @@
       </div>
 
       <div class="field">
-        <span class="label">Начало</span>
+        <span class="label">Начало: часы и минуты</span>
         <div class="stepper">
           <select class="input" id="p-hour" style="flex:1">${hoursList.map((v) => `<option value="${v}" ${Number(v) === Math.floor(f.start / 60) ? 'selected' : ''}>${v}</option>`).join('')}</select>
-          <select class="input" id="p-min" style="flex:1">${minsList.map((v) => `<option value="${v}" ${Number(v) === f.start % 60 ? 'selected' : ''}>${v}</option>`).join('')}</select>
+          <select class="input" id="p-min" style="flex:1">${minsList.map((v) => `<option value="${v}" ${Number(v) === (f.start % 60) ? 'selected' : ''}>${v}</option>`).join('')}</select>
         </div>
       </div>
 
