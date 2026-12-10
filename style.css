@@ -710,7 +710,7 @@ button { font: inherit; color: inherit; border: 0; background: none; cursor: poi
   border: 1px solid var(--line);
   border-radius: 14px;
   color: var(--text);
-  font-size: 15px;
+  font-size: 16px;
   outline: none;
 }
 
@@ -1594,3 +1594,33 @@ body[data-theme="paper"] .wheels::after { background: linear-gradient(0deg, rgba
 }
 
 .sheet { overscroll-behavior: contain; }
+
+/* ---------- никакого случайного масштабирования ---------- */
+
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+body,
+button,
+.btn,
+.cat,
+.tab {
+  touch-action: manipulation;
+}
+
+body.sheet-open {
+  overflow: hidden;
+}
+
+.sheet {
+  touch-action: pan-y;
+  overscroll-behavior: contain;
+}
+
+.sheet input,
+.sheet textarea,
+.input {
+  font-size: 16px;
+}

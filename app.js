@@ -1260,55 +1260,98 @@
   function wireSheetDrag() {
     const sheet = $('.sheet', sheetWrap);
     if (!sheet) return;
+
     let startY = 0;
     let dy = 0;
     let active = false;
+    let decided = false;
 
-    const onMove = (e) => {
+    const canStart = (target) => {
+      if (Date.now() - sheetOpenedAt < 300) return false;
+      if (target.closest('input, textarea, select, .wheel, .wheel-item, button, canvas')) return false;
+      const handle = target.closest('.sheet-grip, .sheet h2, .sheet-sub');
+      if (!handle && sheet.scrollTop > 0) return false;
+      return true;
+    };
+
+    const begin = (y) => {
+      startY = y;
+      dy = 0;
+      active = true;
+      decided = false;
+      sheet.style.transition = 'none';
+    };
+
+    const move = (y, ev) => {
       if (!active) return;
-      dy = e.clientY - startY;
-      if (dy <= 0) {
-        sheet.style.transform = '';
-        return;
+      dy = y - startY;
+      if (!decided) {
+        if (Math.abs(dy) < 8) return;
+        decided = true;
+        if (dy < 0) {
+          active = false;
+          sheet.style.transition = '';
+          sheet.style.transform = '';
+          return;
+        }
       }
-      if (e.cancelable) e.preventDefault();
+      if (dy <= 0) return;
+      if (ev && ev.cancelable) ev.preventDefault();
       sheet.style.transform = `translateY(${dy}px)`;
     };
 
-    const onUp = () => {
+    const finish = () => {
       if (!active) return;
       active = false;
-      document.removeEventListener('pointermove', onMove);
-      document.removeEventListener('pointerup', onUp);
-      if (dy > 110) {
-        sheet.style.transform = '';
+      const limit = Math.min(130, sheet.getBoundingClientRect().height * 0.2);
+      const shouldClose = decided && dy > Math.max(56, limit);
+      if (shouldClose) {
         sheet.style.transition = '';
+        sheet.style.transform = '';
         closeSheet();
       } else {
-        sheet.style.transition = 'transform .22s var(--ease)';
+        sheet.style.transition = 'transform .18s var(--ease)';
         sheet.style.transform = '';
       }
       dy = 0;
     };
 
+    sheet.addEventListener('touchstart', (e) => {
+      if (e.touches.length !== 1) return;
+      if (!canStart(e.target)) return;
+      begin(e.touches[0].clientY);
+    }, { passive: true });
+
+    sheet.addEventListener('touchmove', (e) => {
+      if (!active) return;
+      move(e.touches[0].clientY, e);
+    }, { passive: false });
+
+    sheet.addEventListener('touchend', finish);
+    sheet.addEventListener('touchcancel', finish);
+
     sheet.addEventListener('pointerdown', (e) => {
-      if (active) return;
-      if (e.target.closest('input, textarea, select, .wheel, .wheel-item, button, canvas')) return;
-      // с ручки тянем всегда, по полотну — только когда прокрутка в самом верху
-      const handle = e.target.closest('.sheet-grip, .sheet h2, .sheet-sub');
-      if (!handle && sheet.scrollTop > 0) return;
-      startY = e.clientY;
-      dy = 0;
-      active = true;
-      sheet.style.transition = 'none';
+      if (e.pointerType === 'touch') return;
+      if (!canStart(e.target)) return;
+      begin(e.clientY);
+      const onMove = (ev) => move(ev.clientY, ev);
+      const onUp = () => {
+        document.removeEventListener('pointermove', onMove);
+        document.removeEventListener('pointerup', onUp);
+        finish();
+      };
       document.addEventListener('pointermove', onMove, { passive: false });
       document.addEventListener('pointerup', onUp);
     });
   }
 
+  let sheetOpenedAt = 0;
+
   function openSheet(inner) {
     sheetWrap.innerHTML = `<div class="sheet-backdrop" data-close></div><div class="sheet">${inner}</div>`;
     sheetWrap.hidden = false;
+    sheetOpenedAt = Date.now();
+    document.body.classList.add('sheet-open');
     requestAnimationFrame(() => {
       sheetWrap.classList.add('show');
       wireSheetDrag();
@@ -1317,6 +1360,7 @@
 
   function closeSheet() {
     if (sheetWrap.hidden) return;
+    document.body.classList.remove('sheet-open');
     sheetWrap.classList.remove('show');
     setTimeout(() => {
       sheetWrap.hidden = true;
