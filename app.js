@@ -1020,14 +1020,20 @@
       </div>
       <p class="note">Бот пришлёт сообщение в то время, что стоит в плане.</p>
       <p class="note" id="push-status">Состояние: ${esc((state.ui && state.ui.pushStatus) || 'ещё не отправляли')}</p>
+      <p class="note">API: ${esc(BOT_API.replace('https://', '').replace('/api/plan', ''))}</p>
       <div class="sheet-actions" style="margin-top:0">
-        <button class="btn" type="button" data-push-now>Отправить план сейчас</button>
+        <button class="btn" type="button" data-send-bot>Отправить план в бота</button>
+      </div>
+      <div class="sheet-actions" style="margin-top:10px">
+        <button class="btn" type="button" data-push-now>Отправить на сервер</button>
       </div>
     </section>
 
     <section class="card">
       <div class="card-title">Данные</div>
       <div class="sheet-actions" style="margin-top:0">
+        <button class="btn primary" type="button" data-copy-all>Скопировать данные</button>
+        <button class="btn primary" type="button" data-paste-all>Вставить данные</button>
         <button class="btn" type="button" data-export>Сохранить в файл</button>
         <button class="btn" type="button" data-import>Загрузить из файла</button>
         <button class="btn" type="button" data-examples>Загрузить примеры</button>
@@ -1038,6 +1044,23 @@
   }
 
   const BOT_API = (typeof window !== 'undefined' && window.SAISWALLO_API) || 'https://saiswallo-bot.onrender.com/api/plan';
+
+  function sendPlanToBot() {
+    try {
+      if (!tg || !tg.sendData) {
+        setPushStatus('Открой приложение кнопкой «Открыть трекер» в боте');
+        return;
+      }
+      const blocks = planBlocks().map((b) => ({ start: b.start, title: b.title }));
+      tg.sendData(JSON.stringify({
+        type: 'plan',
+        offset: -new Date().getTimezoneOffset(),
+        blocks,
+      }));
+    } catch (e) {
+      setPushStatus('Сбой отправки: ' + (e && e.message ? e.message : e));
+    }
+  }
 
   function setPushStatus(text) {
     state.ui = state.ui || {};
@@ -1088,11 +1111,9 @@
     } catch (e) { /* вне Telegram */ }
   }
 
-  function importData(file) {
-    const reader = new FileReader();
-    reader.onload = () => {
-      try {
-        const p = JSON.parse(String(reader.result));
+  function applyDump(raw) {
+    try {
+        const p = JSON.parse(String(raw));
         if (!p || !Array.isArray(p.habits)) throw new Error('в файле нет привычек');
         state.habits = p.habits.map(normalizeHabit);
         state.logs = p.logs || {};
@@ -1104,12 +1125,19 @@
         applyTheme();
         save();
         tab = 'habits';
+        closeSheet();
         render();
         window.alert(`Загружено: привычек ${state.habits.length}`);
-      } catch (err) {
-        window.alert('Не получилось прочитать файл: ' + err.message);
-      }
-    };
+        return true;
+    } catch (err) {
+      window.alert('Не получилось прочитать данные: ' + err.message);
+      return false;
+    }
+  }
+
+  function importData(file) {
+    const reader = new FileReader();
+    reader.onload = () => applyDump(reader.result);
     reader.readAsText(file);
   }
 
@@ -1643,8 +1671,8 @@
 
   /* ---------------------------- данные ---------------------------- */
 
-  function exportData() {
-    const dump = {
+  function dataDump() {
+    return JSON.stringify({
       habits: state.habits,
       logs: state.logs,
       slips: state.slips,
@@ -1652,16 +1680,80 @@
       timers: state.timers,
       plan: state.plan,
       ui: state.ui,
+    }, null, 2);
+  }
+
+  function copyText(text, btn) {
+    const done = () => {
+      if (btn) {
+        btn.dataset.label = btn.dataset.label || btn.textContent;
+        btn.textContent = 'Скопировано ✓';
+        setTimeout(() => {
+          btn.textContent = btn.dataset.label;
+        }, 1600);
+      }
     };
-    const blob = new Blob([JSON.stringify(dump, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `saiswallo-${C.keyOf(new Date())}.json`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 2000);
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(done).catch(() => fallbackCopy(text, done));
+      return;
+    }
+    fallbackCopy(text, done);
+  }
+
+  function fallbackCopy(text, done) {
+    const area = document.createElement('textarea');
+    area.value = text;
+    area.style.position = 'fixed';
+    area.style.left = '-9999px';
+    document.body.appendChild(area);
+    area.focus();
+    area.select();
+    let ok = false;
+    try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+    area.remove();
+    if (ok) done();
+    else window.alert('Не удалось скопировать автоматически. Выдели текст в поле и скопируй вручную.');
+  }
+
+  function showExportSheet(text) {
+    const name = `saiswallo-${C.keyOf(new Date())}.json`;
+    openSheet(`<div class="sheet-grip"></div>
+      <button class="sheet-close" type="button" data-close>×</button>
+      <h2>Данные трекера</h2>
+      <p class="sheet-sub">На iPhone файл не скачивается — Safari показывает текст вместо загрузки. Скопируй его и сохрани в «Файлы», «Заметки» или перешли себе в Telegram.</p>
+      <p class="note">Имя файла: ${esc(name)}</p>
+      <textarea class="input" id="dump-out" readonly style="height:190px;font-size:12px;font-family:ui-monospace,Menlo,monospace;white-space:pre">${esc(text)}</textarea>
+      <div class="sheet-actions">
+        <button class="btn primary" type="button" data-copy>Скопировать</button>
+        <button class="btn" type="button" data-close>Закрыть</button>
+      </div>`);
+  }
+
+  function exportData() {
+    const text = dataDump();
+    const name = `saiswallo-${C.keyOf(new Date())}.json`;
+    try {
+      const file = new File([text], name, { type: 'application/json' });
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        navigator.share({ files: [file], title: 'SaiSwallo' }).catch(() => showExportSheet(text));
+        return;
+      }
+    } catch (e) {
+      /* нет File API или share — идём в лист */
+    }
+    showExportSheet(text);
+  }
+
+  function showImportSheet() {
+    openSheet(`<div class="sheet-grip"></div>
+      <button class="sheet-close" type="button" data-close>×</button>
+      <h2>Загрузить данные</h2>
+      <p class="sheet-sub">Вставь текст, скопированный из трекера. Файл тоже можно выбрать — кнопка в настройках.</p>
+      <textarea class="input" id="dump-in" placeholder="Вставь сюда JSON…" style="height:190px;font-size:12px;font-family:ui-monospace,Menlo,monospace;white-space:pre"></textarea>
+      <div class="sheet-actions">
+        <button class="btn primary" type="button" data-apply>Загрузить</button>
+        <button class="btn" type="button" data-close>Отмена</button>
+      </div>`);
   }
 
   function addExamples() {
@@ -1822,6 +1914,12 @@
       return;
     }
 
+    const sendBot = e.target.closest('[data-send-bot]');
+    if (sendBot) {
+      sendPlanToBot();
+      return;
+    }
+
     const pushNow = e.target.closest('[data-push-now]');
     if (pushNow) {
       pushPlan();
@@ -1939,6 +2037,24 @@
         if (navigator.share) navigator.share({ text: text }).catch(() => {});
         else if (navigator.clipboard) navigator.clipboard.writeText(text).catch(() => {});
       }
+      return;
+    }
+    if (e.target.closest('[data-copy-all]')) {
+      showExportSheet(dataDump());
+      return;
+    }
+    if (e.target.closest('[data-paste-all]')) {
+      showImportSheet();
+      return;
+    }
+    if (e.target.closest('[data-copy]')) {
+      const out = $('#dump-out');
+      if (out) copyText(out.value, e.target.closest('[data-copy]'));
+      return;
+    }
+    if (e.target.closest('[data-apply]')) {
+      const inp = $('#dump-in');
+      if (inp) applyDump(inp.value);
       return;
     }
     if (e.target.closest('[data-export]')) {
