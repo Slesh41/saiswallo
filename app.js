@@ -114,8 +114,15 @@
 
   function visibleHabits() {
     const list = activeHabits();
-    if (filter === 'Все') return list;
-    return list.filter((h) => h.category === filter);
+    const shown = filter === 'Все' ? list : list.filter((h) => h.category === filter);
+    const tk = C.keyOf(new Date());
+    // выполненные уезжают вниз, ожидающие остаются сверху
+    return shown.slice().sort((a, b) => {
+      const da = C.dayRatio(a, state.logs, tk) >= 1 ? 1 : 0;
+      const db = C.dayRatio(b, state.logs, tk) >= 1 ? 1 : 0;
+      if (da !== db) return da - db;
+      return (a.order || 0) - (b.order || 0);
+    });
   }
 
   /* ---------------------------- отметка ---------------------------- */
@@ -223,6 +230,11 @@
     }
     const spentSec = (state.timers[h.id] && state.timers[h.id].spent) || 0;
     const remaining = Math.max(0, target * 60 - done * 60 - spentSec);
+    if (remaining <= 0) {
+      delete state.timers[h.id];
+      addProgress(h, 1, true);
+      return;
+    }
     state.timers[h.id] = { spent: spentSec, startedAt: Date.now() };
     save();
 
@@ -276,10 +288,11 @@
         if (timerTick) clearInterval(timerTick);
         timerTick = null;
         activeTimer = null;
-        const full = Math.floor(remaining / 60);
+        // остаток меньше минуты тоже считается: иначе таймер зацикливается на «осталось 1 мин»
+        const full = Math.max(1, Math.ceil(remaining / 60));
         delete state.timers[h.id];
         haptic('success');
-        addProgress(h, Math.max(0, full), true);
+        addProgress(h, full, true);
         closeSheet();
         render();
         return;
@@ -391,6 +404,7 @@
     const quitCls = h.type === 'quit' ? ' quit-type' : '';
     return `<article class="habit${done ? ' done' : ''}${glow}${slide}${dark}${quitCls}" data-id="${h.id}" style="--c:${h.color};--i:${i || 0}">
       <div class="hrow">
+        <span class="grip" data-grip aria-label="Переставить"></span>
         <div class="hava">${h.emoji}</div>
         <div style="min-width:0;flex:1" data-open>
           <div class="hname">${esc(h.name)}</div>
@@ -1192,23 +1206,45 @@
         const idx = cards.indexOf(card);
         const target = C.clamp(idx + Math.round(shift / step), 0, cards.length - 1);
         if (idx !== target && cards.length) {
-          const ordered = activeHabits();
-          const moved = ordered.splice(idx, 1)[0];
-          ordered.splice(target, 0, moved);
-          ordered.forEach((h, i) => { h.order = i; });
-          save();
+          const vis = visibleHabits();
+          const moved = vis.splice(idx, 1)[0];
+          if (moved) {
+            vis.splice(target, 0, moved);
+            const rest = activeHabits().filter((h) => !vis.includes(h));
+            vis.concat(rest).forEach((h, i) => { h.order = i; });
+            save();
+          }
         }
       }
       reset();
       if (wasDrag) render();
     };
 
-    row.addEventListener('pointerdown', (e) => {
-      if (e.target.closest('[data-check]')) return;
+    const begin = (e) => {
       startY = e.clientY;
       shift = 0;
       document.addEventListener('pointermove', onMove, { passive: false });
       document.addEventListener('pointerup', onUp);
+    };
+
+    const grip = $('[data-grip]', card);
+    if (grip) {
+      grip.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        mode = 'drag';
+        card.classList.add('dragging');
+        haptic('light');
+        begin(e);
+      });
+    }
+
+    row.addEventListener('pointerdown', (e) => {
+      if (e.target.closest('[data-check]') || e.target.closest('[data-grip]')) return;
+      if (mode !== 'idle') return;
+      startY = e.clientY;
+      shift = 0;
+      begin(e);
       timer = setTimeout(() => {
         if (mode === 'idle') {
           mode = 'drag';
@@ -1221,10 +1257,62 @@
 
   /* ---------------------------- шторка ---------------------------- */
 
+  function wireSheetDrag() {
+    const sheet = $('.sheet', sheetWrap);
+    if (!sheet) return;
+    let startY = 0;
+    let dy = 0;
+    let active = false;
+
+    const onMove = (e) => {
+      if (!active) return;
+      dy = e.clientY - startY;
+      if (dy <= 0) {
+        sheet.style.transform = '';
+        return;
+      }
+      if (e.cancelable) e.preventDefault();
+      sheet.style.transform = `translateY(${dy}px)`;
+    };
+
+    const onUp = () => {
+      if (!active) return;
+      active = false;
+      document.removeEventListener('pointermove', onMove);
+      document.removeEventListener('pointerup', onUp);
+      if (dy > 110) {
+        sheet.style.transform = '';
+        sheet.style.transition = '';
+        closeSheet();
+      } else {
+        sheet.style.transition = 'transform .22s var(--ease)';
+        sheet.style.transform = '';
+      }
+      dy = 0;
+    };
+
+    sheet.addEventListener('pointerdown', (e) => {
+      if (active) return;
+      if (e.target.closest('input, textarea, select, .wheel, .wheel-item, button, canvas')) return;
+      // с ручки тянем всегда, по полотну — только когда прокрутка в самом верху
+      const handle = e.target.closest('.sheet-grip, .sheet h2, .sheet-sub');
+      if (!handle && sheet.scrollTop > 0) return;
+      startY = e.clientY;
+      dy = 0;
+      active = true;
+      sheet.style.transition = 'none';
+      document.addEventListener('pointermove', onMove, { passive: false });
+      document.addEventListener('pointerup', onUp);
+    });
+  }
+
   function openSheet(inner) {
     sheetWrap.innerHTML = `<div class="sheet-backdrop" data-close></div><div class="sheet">${inner}</div>`;
     sheetWrap.hidden = false;
-    requestAnimationFrame(() => sheetWrap.classList.add('show'));
+    requestAnimationFrame(() => {
+      sheetWrap.classList.add('show');
+      wireSheetDrag();
+    });
   }
 
   function closeSheet() {
@@ -1449,14 +1537,18 @@
 
       <div class="field" id="f-count-block">
         <span class="label" id="f-count-label">Цель и единица</span>
-        <div class="stepper">
+        <div class="stepper" id="f-stepper-row">
           <button class="btn" type="button" data-step="-1">−</button>
           <span class="stepper-val" id="f-target">${f.target}</span>
           <button class="btn" type="button" data-step="1">+</button>
           <input class="input" id="f-unit" maxlength="14" value="${esc(f.unit)}" style="flex:1">
         </div>
-        <div class="presets" id="f-presets">
+        <div class="presets" id="f-presets" hidden>
           ${[15, 25, 45, 60, 90].map((m) => `<button class="preset${m === f.target ? ' active' : ''}" type="button" data-tmin="${m}">${m} мин</button>`).join('')}
+        </div>
+        <div class="wheels wheels-min" id="f-wheel-wrap" hidden>
+          <div class="wheel" id="f-wheel"></div>
+          <div class="wheel-band" aria-hidden="true"></div>
         </div>
       </div>
 
@@ -1490,6 +1582,7 @@
         <button class="btn" type="button" data-close>Отмена</button>
       </div>`);
 
+    let wheelReady = false;
     const emojiGrid = $('#f-emojis');
     const catsBox = $('#f-cats');
 
@@ -1506,7 +1599,15 @@
       $$('#f-type button').forEach((b) => b.classList.toggle('active', b.dataset.type === f.type));
       $('#f-count-block').hidden = f.type !== 'water' && f.type !== 'timer';
       $('#f-step-block').hidden = f.type !== 'water';
-      $('#f-presets').hidden = f.type !== 'timer';
+      $('#f-presets').hidden = true;
+      $('#f-stepper-row').hidden = f.type === 'timer';
+      $('#f-wheel-wrap').hidden = f.type !== 'timer';
+      if (f.type === 'timer' && !wheelReady) {
+        wheelReady = true;
+        buildWheel($('#f-wheel'), Math.max(1, Math.min(120, f.target)), 120, (v) => {
+          f.target = Math.max(1, v);
+        });
+      }
       $$('#f-presets .preset').forEach((b) => b.classList.toggle('active', Number(b.dataset.tmin) === f.target));
       $('#f-count-label').textContent = f.type === 'timer' ? 'Сколько минут' : 'Цель, мл';
       $('#f-unit').parentElement.hidden = f.type === 'timer';
@@ -1570,14 +1671,13 @@
       const b = e.target.closest('[data-type]');
       if (!b) return;
       f.type = b.dataset.type;
-      if (f.type === 'water' && f.target < 100) {
-        f.target = 2000;
-        f.step = 100;
+      if (f.type === 'water') {
+        if (f.target < 250 || f.target > 20000) f.target = 2000;
+        if (!f.step || f.step < 100) f.step = 500;
+        f.unit = 'мл';
       }
-      if (f.type === 'water') f.unit = 'мл';
-      if (f.type === 'timer') f.unit = 'мин';
-      if (f.type === 'timer' && f.target > 240) {
-        f.target = 30;
+      if (f.type === 'timer') {
+        if (f.target < 1 || f.target > 120) f.target = 30;
         f.unit = 'мин';
       }
       sync();
@@ -1603,7 +1703,14 @@
     $('#f-count-block').addEventListener('click', (e) => {
       const b = e.target.closest('[data-step]');
       if (!b) return;
-      f.target = Math.max(1, Math.min(999, f.target + Number(b.dataset.step) * (f.target >= 10 ? 5 : 1)));
+      const dir = Number(b.dataset.step);
+      if (f.type === 'water') {
+        f.target = Math.max(250, Math.min(20000, (Number(f.target) || 2000) + dir * 500));
+      } else if (f.type === 'timer') {
+        f.target = Math.max(1, Math.min(120, (Number(f.target) || 30) + dir));
+      } else {
+        f.target = Math.max(1, Math.min(20000, (Number(f.target) || 1) + dir));
+      }
       sync();
     });
 
@@ -1642,7 +1749,11 @@
         color: f.color,
         category: f.category,
         type: f.type,
-        target: f.type === 'check' || f.type === 'quit' ? 1 : f.target,
+        target: f.type === 'check' || f.type === 'quit'
+          ? 1
+          : f.type === 'timer'
+            ? Math.max(1, Math.min(120, Number(f.target) || 30))
+            : Math.max(1, Math.min(20000, Number(f.target) || 2000)),
         step: f.type === 'water' ? f.step : 1,
         unit: f.type === 'water' ? (f.unit || 'мл') : f.type === 'timer' ? 'мин' : '',
         freq: f.kind === 'weekdays'

@@ -686,7 +686,8 @@ button { font: inherit; color: inherit; border: 0; background: none; cursor: poi
 .sheet-wrap.show .sheet-backdrop { opacity: 1; }
 .sheet-wrap.show .sheet { transform: translateY(0); }
 
-.sheet-grip { width: 42px; height: 4px; margin: 0 auto 16px; border-radius: 999px; background: rgba(255, 255, 255, 0.15); }
+.sheet-grip { width: 42px; height: 4px; margin: 0 auto 16px; border-radius: 999px; background: rgba(255, 255, 255, 0.15); touch-action: none; }
+.sheet h2, .sheet-sub { touch-action: none; }
 .sheet h2 { font-size: 22px; font-weight: 750; margin: 0 0 4px; letter-spacing: -0.4px; }
 .sheet-sub { margin: 0 0 16px; font-size: 13px; color: var(--muted); }
 
@@ -1539,3 +1540,57 @@ body[data-theme="glass"] .kpi {
 body[data-theme="paper"] .wheels { background: rgba(255, 255, 255, 0.6); }
 body[data-theme="paper"] .wheels::before { background: linear-gradient(180deg, rgba(250, 245, 236, 0.95), rgba(250, 245, 236, 0)); }
 body[data-theme="paper"] .wheels::after { background: linear-gradient(0deg, rgba(250, 245, 236, 0.95), rgba(250, 245, 236, 0)); }
+
+/* ---------- ручка перетаскивания ---------- */
+
+.grip {
+  flex: 0 0 auto;
+  width: 18px;
+  align-self: stretch;
+  border-radius: 8px;
+  background-image: radial-gradient(circle, rgba(255, 255, 255, 0.3) 1.2px, transparent 1.4px);
+  background-size: 6px 6px;
+  background-position: center;
+  opacity: 0.45;
+  touch-action: none;
+  cursor: grab;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.grip:active { opacity: 0.9; }
+
+/* ---------- циферблат минут в форме ---------- */
+
+.wheels-min { height: 180px; }
+.wheels-min .wheel { height: 180px; padding: 72px 0; width: 124px; }
+.wheels-min .wheel-band { top: 72px; left: 20px; right: 20px; }
+.wheels-min::before, .wheels-min::after { height: 54px; }
+.wheels-min .wheel-item { font-size: 22px; }
+
+/* ---------- не выделяем текст при долгом нажатии ---------- */
+
+.habit,
+.sheet,
+.btn,
+.cat,
+.tab,
+.preset,
+.stepper-val,
+.hname,
+.hsub,
+.hfoot {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.sheet input,
+.sheet textarea,
+#dump-out {
+  -webkit-user-select: text;
+  user-select: text;
+  -webkit-touch-callout: default;
+}
+
+.sheet { overscroll-behavior: contain; }
