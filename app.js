@@ -333,6 +333,16 @@
     });
   }
 
+  function scrollYearMaps() {
+    const go = () => {
+      $$('.yearmap-wrap').forEach((wrap) => {
+        if (wrap.clientWidth > 0) wrap.scrollLeft = wrap.scrollWidth;
+      });
+    };
+    go();
+    requestAnimationFrame(go);
+  }
+
   function render() {
     $$('.tab').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
     renderHeader();
@@ -349,6 +359,7 @@
     prevTab = tab;
     slideOn = false;
     statsOn = false;
+    scrollYearMaps();
   }
 
   function renderHeader() {
@@ -1500,6 +1511,7 @@
     if (!h) return;
     sheetWrap.dataset.habit = h.id;
     openSheet(detailHTML(h));
+    scrollYearMaps();
   }
 
   /* ---------------------------- форма ---------------------------- */

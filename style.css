@@ -674,7 +674,9 @@ button { font: inherit; color: inherit; border: 0; background: none; cursor: poi
   width: 100%;
   max-width: 560px;
   max-height: 88vh;
+  max-height: 88dvh;
   overflow-y: auto;
+  overflow-x: hidden;
   padding: 8px 16px 30px;
   background: var(--sheet);
   border-radius: 26px 26px 0 0;
@@ -1623,4 +1625,41 @@ body.sheet-open {
 .sheet textarea,
 .input {
   font-size: 16px;
+}
+
+/* ---------- содержимое шторки не должно выезжать за края ---------- */
+
+.sheet,
+.sheet * {
+  max-width: 100%;
+}
+
+.sheet .row,
+.sheet .cats,
+.sheet .presets,
+.sheet .days {
+  flex-wrap: wrap;
+}
+
+.sheet .stepper .input,
+.sheet .stepper input,
+.sheet input,
+.sheet textarea {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.sheet .wheel,
+.sheet .wheels,
+.sheet .wheels-min {
+  flex: 0 0 auto;
+}
+
+html,
+body {
+  overflow-x: hidden;
+}
+
+.sheet-wrap {
+  height: 100dvh;
 }
